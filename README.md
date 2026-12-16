@@ -144,3 +144,35 @@ Notez `phase1_private_ip`, `rds_address`, `app_url` et `cloud9_environment_id`.
    loadtest --rps 1000 -c 500 -k http://<alb_dns_name>/
    ```
 3. Observez dans la console **EC2 → Auto Scaling Groups** le déclenchement de la mise à l'échelle lorsque la charge CPU dépasse `asg_cpu_target_value` (`50 %`). Appuyez sur `Ctrl + C` dans Cloud9 pour arrêter le test de charge.
+
+
+---
+
+### Étape 7 — Phase 4 : Packaging Docker et push vers Amazon ECR
+
+1. Créez le dépôt ECR avec Terraform (`enable_phase4 = true`) et récupérez son URL :
+   ```bash
+   terraform apply -var="enable_phase4=true"
+   terraform output ecr_repository_url
+   ```
+2. Testez le conteneur **en local** (avec un MySQL local ou des variables `APP_DB_*`) :
+   ```bash
+   docker build -t admissions-app:local ./app
+   docker run --rm -p 8080:80 \
+     -e APP_DB_HOST=host.docker.internal \
+     -e APP_DB_USER=nodeapp \
+     -e APP_DB_PASSWORD=student12 \
+     -e APP_DB_NAME=STUDENTS \
+     admissions-app:local
+   ```
+3. Poussez l'image vers **Amazon ECR** (depuis Cloud9 ou votre poste authentifié AWS) :
+   ```bash
+   ECR_URL=$(terraform output -raw ecr_repository_url)
+   aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin "${ECR_URL%/*}"
+   docker build -t "${ECR_URL}:latest" ./app
+   docker push "${ECR_URL}:latest"
+   ```
+4. Testez sur une instance EC2 dotée d'un profil IAM autorisant ECR + `Mydbsecret` :
+   ```bash
+   docker run -d -p 80:80 --name admissions-app "${ECR_URL}:latest"
+   ```
