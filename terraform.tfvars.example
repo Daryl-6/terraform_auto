@@ -1,0 +1,28 @@
+# Exemple de fichier terraform.tfvars (ne pas commiter de vrais mots de passe)
+aws_region   = "us-east-1"
+project_name = "admissions-capstone"
+key_name     = "vockey"
+
+# Étapes de migration :
+# 1) Déployer Phase 1 seule : enable_phase1_poc = true,  enable_phase2 = false
+# 2) Ajouter Phase 2 pour migrer : enable_phase1_poc = true, enable_phase2 = true
+# 3) Nettoyer Phase 1 après migration : enable_phase1_poc = false, enable_phase2 = true
+enable_phase1_poc = true
+enable_phase2     = true
+
+# Instance EC2 applicative
+instance_type = "t3.small"
+app_port      = 80
+
+# Base de données Amazon RDS MySQL (Single-AZ)
+db_name              = "STUDENTS"
+db_username          = "nodeapp"
+db_password          = "student12"
+db_instance_class    = "db.t3.micro"
+db_allocated_storage = 20
+
+# AWS Academy Learner Lab : décommenter si la création de rôle IAM est restreinte
+# iam_instance_profile_name = "LabInstanceProfile"
+
+# Environnement AWS Cloud9 (passer à false si non disponible sur le compte AWS)
+enable_cloud9 = true

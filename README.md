@@ -1,0 +1,139 @@
+# Projet Capstone AWS — Migration Phase 1 → Phase 2 (Terraform)
+
+Ce dépôt contient l'infrastructure Terraform réorganisée pour permettre de **démarrer depuis la Phase 1** (POC monolithique EC2 + MySQL local) et de **migrer manuellement vers la Phase 2** (serveur web EC2 découplé + Amazon RDS MySQL + AWS Secrets Manager + AWS Cloud9) dans le **même VPC**, sans perte de données.
+
+---
+
+## 1. Architecture Phase 1 vs Phase 2
+
+```mermaid
+flowchart LR
+    subgraph Public["Sous-réseau Public (10.10.1.0/24)"]
+        P1["[Phase 1 - temporaire]<br/>EC2 ubuntu_poc<br/>Node.js + MySQL local"]
+        P2["[Phase 2]<br/>EC2 app<br/>Node.js + systemd"]
+        C9["[Phase 2]<br/>AWS Cloud9<br/>Script-3 (mysqldump/mysql)"]
+    end
+
+    subgraph Private["Sous-réseaux Privés (2 AZ : 10.10.10.0/24 & 10.10.20.0/24)"]
+        RDS["[Phase 2]<br/>Amazon RDS MySQL 8.0<br/>Single-AZ / DB: STUDENTS"]
+    end
+
+    SM["AWS Secrets Manager<br/>Secret: Mydbsecret"]
+
+    C9 -->|"1. mysqldump (IP privée, :3306)"| P1
+    C9 -->|"2. mysql import (rds_address, :3306)"| RDS
+    P2 -->|"IAM Instance Profile<br/>GetSecretValue"| SM
+    P2 -->|"MySQL :3306"| RDS
+```
+
+---
+
+## 2. Ce qui a changé par rapport à la Phase 1
+
+### A. Réorganisation des fichiers Terraform
+
+L'ancien fichier monolithique `main.tf` a été découpé par responsabilité tout en **conservant les adresses réseau Phase 1** (`aws_vpc.poc`, `aws_internet_gateway.poc`, `aws_subnet.public`, `aws_route_table.public`) :
+
+| Fichier | Rôle | État vs Phase 1 |
+| --- | --- | --- |
+| `main.tf` | *(Supprimé)* | Éclaté dans les fichiers spécialisés ci-dessous |
+| [providers.tf](providers.tf) | Provider AWS (`~> 6.75`) et `default_tags` (`Project`, `Phase = phase-2`) | Mis à jour |
+| [variables.tf](variables.tf) | Flags `enable_phase1_poc` / `enable_phase2`, réseau privé, RDS, Secrets Manager, IAM, Cloud9 | Enrichi |
+| [network.tf](network.tf) | Conserve `aws_vpc.poc` + `aws_subnet.public`, ajoute **2 sous-réseaux privés (2 AZ)** pour RDS | Étendu |
+| [phase1_poc.tf](phase1_poc.tf) | Conserve l'EC2 Phase 1 (`ubuntu_poc`) et son SG (`poc_sg`) le temps de la migration | Extrait et isolé |
+| [security.tf](security.tf) | Security Groups Phase 2 : `app-sg` (HTTP/SSH) et `rds-sg` (`3306` depuis `app-sg` et `public_subnet_cidr`) | Nouveau |
+| [iam.tf](iam.tf) | Rôle IAM + Instance Profile autorisant `GetSecretValue` sur `Mydbsecret` (ou `LabInstanceProfile`) | Nouveau |
+| [rds.tf](rds.tf) | `aws_db_subnet_group` + `aws_db_instance` MySQL 8.0 Single-AZ privé | Nouveau |
+| [secrets.tf](secrets.tf) | Secret `Mydbsecret` dans AWS Secrets Manager (automatise `Script-1`) | Nouveau |
+| [compute.tf](compute.tf) | Nouvelle EC2 applicative Phase 2 (`app`) + environnement AWS Cloud9 (`admin`) | Nouveau |
+| [outputs.tf](outputs.tf) | Outputs Phase 1 (`phase1_private_ip`, `phase1_app_url`) + Phase 2 (`app_url`, `rds_address`, `cloud9_environment_id`) | Mis à jour |
+| [scripts/user_data_phase1.sh.tftpl](scripts/user_data_phase1.sh.tftpl) | Script `user_data` Phase 1 externalisé via `templatefile()` | Nouveau |
+| [scripts/user_data_phase2.sh.tftpl](scripts/user_data_phase2.sh.tftpl) | Script `user_data` Phase 2 externalisé via `templatefile()` (équivalent `UserdataScript-phase-3.sh` avec `systemd`) | Nouveau |
+| [scripts/init-db.sql](scripts/init-db.sql) | Script SQL de secours si déploiement neuf sans migration | Nouveau |
+| [terraform.tfvars.example](terraform.tfvars.example) | Exemple de configuration des variables | Nouveau |
+
+---
+
+### B. Changements techniques détaillés
+
+1. **Réseau mis à jour dans le même VPC (`network.tf`)**
+   - Conservation du VPC (`10.10.0.0/16`) et du sous-réseau public (`10.10.1.0/24`).
+   - Ajout de **deux sous-réseaux privés** (`10.10.10.0/24` et `10.10.20.0/24`) dans 2 AZ distinctes avec une table de routage privée sans passerelle Internet, afin de créer le `aws_db_subnet_group` requis par Amazon RDS (même en `multi_az = false`).
+
+2. **Sécurité & migration par IP privée (`phase1_poc.tf` & `security.tf`)**
+   - `poc_sg` (Phase 1) autorise en plus le port `3306` depuis `10.10.1.0/24` pour que **Cloud9** puisse exécuter `mysqldump` sur l'IP privée de l'EC2 Phase 1 (`phase1_private_ip`), conformément à `Script-3`.
+   - `rds-sg` (Phase 2) n'autorise le port `3306` que depuis `app-sg` et `10.10.1.0/24` (Cloud9). RDS n'est pas exposé sur Internet (`publicly_accessible = false`).
+
+3. **Base de données managée Amazon RDS (`rds.tf`)**
+   - Remplacement du MySQL local par **Amazon RDS MySQL 8.0** (`db.t3.micro`, 20 Go `gp3`, `multi_az = false`, base `STUDENTS`, utilisateur `nodeapp`).
+
+4. **AWS Secrets Manager & IAM (`secrets.tf` & `iam.tf`)**
+   - Suppression des variables `APP_DB_*` en clair sur le serveur web Phase 2.
+   - Création du secret **`Mydbsecret`** (équivalent automatisé du `Script-1` de `cloud9-scripts.yml`) avec `host = aws_db_instance.mysql[0].address` (sans `:3306`, tel qu'attendu par `mysql2`).
+   - Attribution d'un **IAM Instance Profile** à l'EC2 Phase 2 pour lire `Mydbsecret` (ou `LabInstanceProfile` en AWS Academy).
+
+5. **User Data du serveur web Phase 2 (`scripts/user_data_phase2.sh.tftpl`)**
+   - Basé sur `UserdataScript-phase-3.sh` : installe `mysql-client` au lieu de `mysql-server`, ne crée aucune base locale et ne définit que `APP_PORT` dans `admissions-app.service`.
+   - Le code fourni dans `code.zip` (`app/config/config.js`) lit `Mydbsecret` dans la région **`us-east-1`** codée en dur : conservez donc `aws_region = "us-east-1"`.
+
+---
+
+## 3. Procédure complète de migration depuis la Phase 1
+
+### Si vous avez déjà un `terraform.tfstate` Phase 1 dans ce dossier
+Avant de lancer `terraform apply`, mettez à jour les deux adresses indexées de la Phase 1 dans votre state pour éviter que Terraform ne recrée l'EC2 Phase 1 :
+```bash
+terraform state mv aws_security_group.poc_sg 'aws_security_group.poc_sg[0]'
+terraform state mv aws_instance.ubuntu_poc 'aws_instance.ubuntu_poc[0]'
+```
+
+### Étape 1 — Déployer (ou vérifier) la Phase 1
+Si la Phase 1 n'est pas encore déployée sur AWS :
+```bash
+cp terraform.tfvars.example terraform.tfvars
+terraform init
+terraform apply -var="enable_phase1_poc=true" -var="enable_phase2=false"
+```
+Ouvrez `phase1_app_url` dans votre navigateur et **ajoutez quelques dossiers étudiants** pour avoir des données réelles à migrer.
+
+### Étape 2 — Ajouter l'infrastructure Phase 2 (en gardant la Phase 1 active)
+```bash
+terraform apply -var="enable_phase1_poc=true" -var="enable_phase2=true"
+terraform output
+```
+Notez `phase1_private_ip`, `rds_address`, `app_url` et `cloud9_environment_id`.
+
+### Étape 3 — Migration manuelle des données via Cloud9 (`Script-3`)
+1. Dans la console AWS, ouvrez **Cloud9** → environnement `admissions-capstone-cloud9`.
+2. Vérifiez que le client MySQL est installé :
+   ```bash
+   which mysqldump mysql || sudo dnf install -y mariadb105
+   ```
+3. Exportez la base `STUDENTS` depuis l'EC2 Phase 1 via son **IP privée** (`phase1_private_ip`) :
+   ```bash
+   mysqldump -h <phase1_private_ip> -u nodeapp -p --databases STUDENTS > data.sql
+   ```
+   *(Mot de passe Phase 1 : `student12`.)*
+4. Importez le dump dans Amazon RDS (`rds_address`, sans `:3306`) :
+   ```bash
+   mysql -h <rds_address> -u nodeapp -p STUDENTS < data.sql
+   ```
+5. Vérifiez le contenu dans RDS :
+   ```bash
+   mysql -h <rds_address> -u nodeapp -p -e "USE STUDENTS; SELECT * FROM students;"
+   ```
+
+### Étape 4 — Tester l'application Phase 2
+1. Ouvrez `app_url` dans votre navigateur : les étudiants saisis en Phase 1 doivent apparaître immédiatement.
+2. Ajoutez, modifiez et supprimez un enregistrement pour valider la lecture/écriture sur RDS.
+3. En cas d'erreur sur l'EC2 Phase 2, inspectez les logs :
+   ```bash
+   sudo journalctl -u admissions-app.service -n 50 --no-pager
+   ```
+
+### Étape 5 — Supprimer l'ancienne EC2 Phase 1
+Une fois la migration validée, passez `enable_phase1_poc = false` dans `terraform.tfvars` et appliquez :
+```bash
+terraform apply -var="enable_phase1_poc=false" -var="enable_phase2=true"
+```
+Seule l'infrastructure découplée Phase 2 reste active.
