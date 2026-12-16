@@ -10,16 +10,22 @@ variable "project_name" {
   default     = "admissions-capstone"
 }
 
-# --- Contrôle de la migration Phase 1 -> Phase 2 ---
+# --- Contrôle des phases ---
 
 variable "enable_phase1_poc" {
   description = "Déployer/conserver l'instance EC2 Phase 1 (MySQL local) pour la migration. Passer à false après migration vers RDS."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "enable_phase2" {
-  description = "Déployer les composants Phase 2 (sous-réseaux privés, RDS, Secrets Manager, nouvelle EC2 App, Cloud9)."
+  description = "Déployer les composants Phase 2 (sous-réseaux privés, RDS, Secrets Manager, IAM, Cloud9)."
+  type        = bool
+  default     = true
+}
+
+variable "enable_phase3" {
+  description = "Déployer la Phase 3 (2e sous-réseau public, ALB, Launch Template, Auto Scaling Group)."
   type        = bool
   default     = true
 }
@@ -33,9 +39,15 @@ variable "vpc_cidr" {
 }
 
 variable "public_subnet_cidr" {
-  description = "Bloc CIDR du sous-réseau public (EC2 Phase 1, serveur web Phase 2 et Cloud9)"
+  description = "Bloc CIDR du sous-réseau public principal (AZ 1)"
   type        = string
   default     = "10.10.1.0/24"
+}
+
+variable "public_secondary_subnet_cidr" {
+  description = "Bloc CIDR du 2e sous-réseau public (AZ 2) requis pour l'ALB et l'ASG Phase 3"
+  type        = string
+  default     = "10.10.2.0/24"
 }
 
 variable "private_subnet_cidrs" {
@@ -49,7 +61,7 @@ variable "private_subnet_cidrs" {
   }
 }
 
-# --- Compute EC2 ---
+# --- Compute EC2 & Auto Scaling ---
 
 variable "instance_type" {
   description = "Type d'instance EC2 pour les serveurs web Ubuntu"
@@ -73,6 +85,30 @@ variable "allowed_ssh_cidr" {
   description = "Plage IP autorisée pour SSH (port 22) vers les instances EC2"
   type        = string
   default     = "0.0.0.0/0"
+}
+
+variable "asg_min_size" {
+  description = "Nombre minimal d'instances EC2 dans l'Auto Scaling Group (Phase 3)"
+  type        = number
+  default     = 2
+}
+
+variable "asg_max_size" {
+  description = "Nombre maximal d'instances EC2 dans l'Auto Scaling Group (Phase 3)"
+  type        = number
+  default     = 4
+}
+
+variable "asg_desired_capacity" {
+  description = "Capacité souhaitée initiale de l'Auto Scaling Group (Phase 3)"
+  type        = number
+  default     = 2
+}
+
+variable "asg_cpu_target_value" {
+  description = "Seuil cible d'utilisation CPU (%) pour la politique de mise à l'échelle"
+  type        = number
+  default     = 50
 }
 
 # --- Base de données Amazon RDS MySQL ---
@@ -131,7 +167,7 @@ variable "iam_instance_profile_name" {
 # --- AWS Cloud9 ---
 
 variable "enable_cloud9" {
-  description = "Déployer un environnement AWS Cloud9 pour exécuter l'AWS CLI et les scripts de migration"
+  description = "Déployer un environnement AWS Cloud9 pour exécuter l'AWS CLI, la migration et les tests de charge"
   type        = bool
   default     = true
 }
