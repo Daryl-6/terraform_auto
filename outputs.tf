@@ -90,3 +90,8 @@ output "cloud9_environment_id" {
   description = "ID de l'environnement AWS Cloud9 (null si désactivé)"
   value       = try(aws_cloud9_environment_ec2.admin[0].id, null)
 }
+
+output "ecr_repository_url" {
+  description = "URL du dépôt Amazon ECR pour l'image Docker (Phase 4)"
+  value       = try(aws_ecr_repository.app[0].repository_url, null)
+}

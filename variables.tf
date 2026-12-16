@@ -30,6 +30,12 @@ variable "enable_phase3" {
   default     = true
 }
 
+variable "enable_phase4" {
+  description = "Déployer le registre Amazon ECR pour l'image Docker de l'application (Phase 4)."
+  type        = bool
+  default     = true
+}
+
 # --- Réseau VPC ---
 
 variable "vpc_cidr" {
@@ -162,6 +168,14 @@ variable "iam_instance_profile_name" {
   description = "Nom d'un Instance Profile IAM existant (ex: LabInstanceProfile en AWS Academy). Laisser null pour créer un rôle IAM dédié."
   type        = string
   default     = null
+}
+
+# --- Packaging Docker & ECR (Phase 4) ---
+
+variable "ecr_repository_name" {
+  description = "Nom du dépôt Amazon ECR pour l'image Docker de l'application"
+  type        = string
+  default     = "admissions-app"
 }
 
 # --- AWS Cloud9 ---

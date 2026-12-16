@@ -15,7 +15,7 @@ provider "aws" {
   default_tags {
     tags = {
       Project = var.project_name
-      Phase   = var.enable_phase3 ? "phase-3" : "phase-2"
+      Phase   = var.enable_phase4 ? "phase-4" : (var.enable_phase3 ? "phase-3" : "phase-2")
     }
   }
 }

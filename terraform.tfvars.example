@@ -10,6 +10,8 @@ key_name     = "vockey"
 enable_phase1_poc = false
 enable_phase2     = true
 enable_phase3     = true
+enable_phase4     = true
+ecr_repository_name = "admissions-app"
 
 # Instance EC2 & Auto Scaling (Phase 3)
 instance_type        = "t3.small"
