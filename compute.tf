@@ -13,8 +13,9 @@ data "aws_ami" "ubuntu" {
   }
 }
 
+# Instance EC2 isolée utilisée uniquement en Phase 2 (remplacée par l'ALB + ASG en Phase 3)
 resource "aws_instance" "app" {
-  count = var.enable_phase2 ? 1 : 0
+  count = var.enable_phase2 && !var.enable_phase3 ? 1 : 0
 
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type

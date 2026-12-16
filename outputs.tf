@@ -1,11 +1,11 @@
 output "vpc_id" {
-  description = "ID du VPC partagé Phase 1 / Phase 2"
+  description = "ID du VPC partagé"
   value       = aws_vpc.poc.id
 }
 
-output "public_subnet_id" {
-  description = "ID du sous-réseau public"
-  value       = aws_subnet.public.id
+output "public_subnet_ids" {
+  description = "IDs des sous-réseaux publics (1 en Phase 1/2, 2 en Phase 3)"
+  value       = local.public_subnet_ids
 }
 
 # --- Sorties Phase 1 (pour effectuer la migration Script-3) ---
@@ -30,7 +30,7 @@ output "phase1_app_url" {
   value       = var.enable_phase1_poc ? "http://${aws_instance.ubuntu_poc[0].public_ip}:${var.app_port}" : null
 }
 
-# --- Sorties Phase 2 ---
+# --- Sorties Phase 2 & Phase 3 ---
 
 output "private_subnet_ids" {
   description = "IDs des sous-réseaux privés (Amazon RDS)"
@@ -38,18 +38,32 @@ output "private_subnet_ids" {
 }
 
 output "app_instance_id" {
-  description = "ID de l'instance EC2 Ubuntu du serveur d'application Phase 2"
+  description = "ID de l'instance EC2 isolée (Phase 2 uniquement ; null en Phase 3)"
   value       = try(aws_instance.app[0].id, null)
 }
 
 output "app_public_ip" {
-  description = "Adresse IP publique du serveur d'application Phase 2"
+  description = "IP publique de l'instance EC2 isolée (Phase 2 uniquement ; null en Phase 3)"
   value       = try(aws_instance.app[0].public_ip, null)
 }
 
+output "alb_dns_name" {
+  description = "Nom DNS de l'Application Load Balancer (Phase 3)"
+  value       = try(aws_lb.app[0].dns_name, null)
+}
+
+output "asg_name" {
+  description = "Nom du groupe Auto Scaling (Phase 3)"
+  value       = try(aws_autoscaling_group.app[0].name, null)
+}
+
 output "app_url" {
-  description = "URL d'accès à l'application web Phase 2"
-  value       = var.enable_phase2 ? "http://${aws_instance.app[0].public_ip}:${var.app_port}" : null
+  description = "URL principale d'accès à l'application (ALB en Phase 3, sinon EC2 Phase 2)"
+  value = (
+    var.enable_phase3
+    ? "http://${aws_lb.app[0].dns_name}"
+    : (var.enable_phase2 ? "http://${aws_instance.app[0].public_ip}:${var.app_port}" : null)
+  )
 }
 
 output "rds_endpoint" {
@@ -75,4 +89,9 @@ output "secret_arn" {
 output "cloud9_environment_id" {
   description = "ID de l'environnement AWS Cloud9 (null si désactivé)"
   value       = try(aws_cloud9_environment_ec2.admin[0].id, null)
+}
+
+output "ecr_repository_url" {
+  description = "URL du dépôt Amazon ECR pour l'image Docker (Phase 4)"
+  value       = try(aws_ecr_repository.app[0].repository_url, null)
 }

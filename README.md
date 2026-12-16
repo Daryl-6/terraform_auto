@@ -1,29 +1,22 @@
-# Projet Capstone AWS — Migration Phase 1 → Phase 2 (Terraform)
+# Projet Capstone AWS — Phases 1, 2 & 3 (Terraform)
 
-Ce dépôt contient l'infrastructure Terraform réorganisée pour permettre de **démarrer depuis la Phase 1** (POC monolithique EC2 + MySQL local) et de **migrer manuellement vers la Phase 2** (serveur web EC2 découplé + Amazon RDS MySQL + AWS Secrets Manager + AWS Cloud9) dans le **même VPC**, sans perte de données.
+Ce dépôt contient l'infrastructure Terraform modulaire couvrant la progression complète jusqu'à la **Phase 3 (Haute disponibilité & Auto Scaling)** :
+- **Phase 1** : POC monolithique EC2 + MySQL local (`enable_phase1_poc`).
+- **Phase 2** : Découplage vers Amazon RDS MySQL + AWS Secrets Manager (`Mydbsecret`) + Cloud9 (`enable_phase2`).
+- **Phase 3** : **Application Load Balancer (ALB)** + **Launch Template** + **Auto Scaling Group** sur 2 zones de disponibilité (`enable_phase3`).
 
 ---
 
-## 1. Architecture Phase 1 vs Phase 2
+## 1. Architecture Phase 3 (Haute disponibilité)
 
 ```mermaid
-flowchart LR
-    subgraph Public["Sous-réseau Public (10.10.1.0/24)"]
-        P1["[Phase 1 - temporaire]<br/>EC2 ubuntu_poc<br/>Node.js + MySQL local"]
-        P2["[Phase 2]<br/>EC2 app<br/>Node.js + systemd"]
-        C9["[Phase 2]<br/>AWS Cloud9<br/>Script-3 (mysqldump/mysql)"]
-    end
-
-    subgraph Private["Sous-réseaux Privés (2 AZ : 10.10.10.0/24 & 10.10.20.0/24)"]
-        RDS["[Phase 2]<br/>Amazon RDS MySQL 8.0<br/>Single-AZ / DB: STUDENTS"]
-    end
-
-    SM["AWS Secrets Manager<br/>Secret: Mydbsecret"]
-
-    C9 -->|"1. mysqldump (IP privée, :3306)"| P1
-    C9 -->|"2. mysql import (rds_address, :3306)"| RDS
-    P2 -->|"IAM Instance Profile<br/>GetSecretValue"| SM
-    P2 -->|"MySQL :3306"| RDS
+flowchart TB
+    User["Utilisateurs / Loadtest (Script-2)"] -->|HTTP :80| ALB["Application Load Balancer<br/>(2 sous-réseaux publics AZ1 & AZ2)"]
+    ALB --> ASG["Auto Scaling Group (2 à 4 EC2 Ubuntu)<br/>Launch Template + user_data_phase2"]
+    C9["AWS Cloud9<br/>(Public Subnet AZ1)"] -->|loadtest / Script-2| ALB
+    C9 -->|mysqldump / mysql Script-3| RDS["Amazon RDS MySQL 8.0<br/>(2 sous-réseaux privés)"]
+    ASG -->|IAM Instance Profile<br/>GetSecretValue| SM["AWS Secrets Manager<br/>Secret: Mydbsecret"]
+    ASG -->|MySQL :3306| RDS
 ```
 
 ---
@@ -45,7 +38,9 @@ L'ancien fichier monolithique `main.tf` a été découpé par responsabilité to
 | [iam.tf](iam.tf) | Rôle IAM + Instance Profile autorisant `GetSecretValue` sur `Mydbsecret` (ou `LabInstanceProfile`) | Nouveau |
 | [rds.tf](rds.tf) | `aws_db_subnet_group` + `aws_db_instance` MySQL 8.0 Single-AZ privé | Nouveau |
 | [secrets.tf](secrets.tf) | Secret `Mydbsecret` dans AWS Secrets Manager (automatise `Script-1`) | Nouveau |
-| [compute.tf](compute.tf) | Nouvelle EC2 applicative Phase 2 (`app`) + environnement AWS Cloud9 (`admin`) | Nouveau |
+| [alb.tf](alb.tf) | Application Load Balancer, Target Group (health check `/`) et Listener HTTP `80` (Phase 3) | Nouveau (Phase 3) |
+| [asg.tf](asg.tf) | Launch Template, Auto Scaling Group (2 AZ) et politique CPU Target Tracking (Phase 3) | Nouveau (Phase 3) |
+| [compute.tf](compute.tf) | EC2 isolée Phase 2 (si `enable_phase3 = false`) + environnement AWS Cloud9 | Mis à jour (Phase 3) |
 | [outputs.tf](outputs.tf) | Outputs Phase 1 (`phase1_private_ip`, `phase1_app_url`) + Phase 2 (`app_url`, `rds_address`, `cloud9_environment_id`) | Mis à jour |
 | [scripts/user_data_phase1.sh.tftpl](scripts/user_data_phase1.sh.tftpl) | Script `user_data` Phase 1 externalisé via `templatefile()` | Nouveau |
 | [scripts/user_data_phase2.sh.tftpl](scripts/user_data_phase2.sh.tftpl) | Script `user_data` Phase 2 externalisé via `templatefile()` (équivalent `UserdataScript-phase-3.sh` avec `systemd`) | Nouveau |
@@ -92,13 +87,13 @@ Si la Phase 1 n'est pas encore déployée sur AWS :
 ```bash
 cp terraform.tfvars.example terraform.tfvars
 terraform init
-terraform apply -var="enable_phase1_poc=true" -var="enable_phase2=false"
+terraform apply -var="enable_phase1_poc=true" -var="enable_phase2=false" -var="enable_phase3=false"
 ```
 Ouvrez `phase1_app_url` dans votre navigateur et **ajoutez quelques dossiers étudiants** pour avoir des données réelles à migrer.
 
 ### Étape 2 — Ajouter l'infrastructure Phase 2 (en gardant la Phase 1 active)
 ```bash
-terraform apply -var="enable_phase1_poc=true" -var="enable_phase2=true"
+terraform apply -var="enable_phase1_poc=true" -var="enable_phase2=true" -var="enable_phase3=false"
 terraform output
 ```
 Notez `phase1_private_ip`, `rds_address`, `app_url` et `cloud9_environment_id`.
@@ -131,9 +126,53 @@ Notez `phase1_private_ip`, `rds_address`, `app_url` et `cloud9_environment_id`.
    sudo journalctl -u admissions-app.service -n 50 --no-pager
    ```
 
-### Étape 5 — Supprimer l'ancienne EC2 Phase 1
-Une fois la migration validée, passez `enable_phase1_poc = false` dans `terraform.tfvars` et appliquez :
-```bash
-terraform apply -var="enable_phase1_poc=false" -var="enable_phase2=true"
-```
-Seule l'infrastructure découplée Phase 2 reste active.
+### Étape 5 — Supprimer l'ancienne EC2 Phase 1 et activer la Phase 3 (ALB + Auto Scaling Group)
+
+1. Désactivez la Phase 1 (`enable_phase1_poc = false`) et activez la Phase 3 (`enable_phase3 = true`) :
+   ```bash
+   terraform apply -var="enable_phase1_poc=false" -var="enable_phase2=true" -var="enable_phase3=true"
+   terraform output
+   ```
+   *(Vous pouvez aussi déployer directement la Phase 3 avec les valeurs par défaut si vos données RDS sont déjà migrées ou initialisées via `scripts/init-db.sql`.)*
+
+### Étape 6 — Tester l'application derrière l'ALB et lancer le test de charge (`Script-2`)
+
+1. Ouvrez `app_url` (`http://<alb_dns_name>`) dans votre navigateur et vérifiez le bon fonctionnement (affichage, ajout, modification, suppression d'étudiants).
+2. Depuis **AWS Cloud9**, installez `loadtest` et lancez le test de charge (`Script-2` de `cloud9-scripts.yml`) :
+   ```bash
+   npm install -g loadtest
+   loadtest --rps 1000 -c 500 -k http://<alb_dns_name>/
+   ```
+3. Observez dans la console **EC2 → Auto Scaling Groups** le déclenchement de la mise à l'échelle lorsque la charge CPU dépasse `asg_cpu_target_value` (`50 %`). Appuyez sur `Ctrl + C` dans Cloud9 pour arrêter le test de charge.
+
+
+---
+
+### Étape 7 — Phase 4 : Packaging Docker et push vers Amazon ECR
+
+1. Créez le dépôt ECR avec Terraform (`enable_phase4 = true`) et récupérez son URL :
+   ```bash
+   terraform apply -var="enable_phase4=true"
+   terraform output ecr_repository_url
+   ```
+2. Testez le conteneur **en local** (avec un MySQL local ou des variables `APP_DB_*`) :
+   ```bash
+   docker build -t admissions-app:local ./app
+   docker run --rm -p 8080:80 \
+     -e APP_DB_HOST=host.docker.internal \
+     -e APP_DB_USER=nodeapp \
+     -e APP_DB_PASSWORD=student12 \
+     -e APP_DB_NAME=STUDENTS \
+     admissions-app:local
+   ```
+3. Poussez l'image vers **Amazon ECR** (depuis Cloud9 ou votre poste authentifié AWS) :
+   ```bash
+   ECR_URL=$(terraform output -raw ecr_repository_url)
+   aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin "${ECR_URL%/*}"
+   docker build -t "${ECR_URL}:latest" ./app
+   docker push "${ECR_URL}:latest"
+   ```
+4. Testez sur une instance EC2 dotée d'un profil IAM autorisant ECR + `Mydbsecret` :
+   ```bash
+   docker run -d -p 80:80 --name admissions-app "${ECR_URL}:latest"
+   ```
