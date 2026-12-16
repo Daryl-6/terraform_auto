@@ -1,3 +1,6 @@
+data "aws_availability_zones" "available" {
+  state = "available"
+}
 resource "aws_vpc" "poc" {
   cidr_block           = var.vpc_cidr
   enable_dns_support   = true
@@ -19,7 +22,7 @@ resource "aws_internet_gateway" "poc" {
 resource "aws_subnet" "public" {
   vpc_id                  = aws_vpc.poc.id
   cidr_block              = var.public_subnet_cidr
-  availability_zone       = var.availability_zone
+  availability_zone       = data.aws_availability_zones.available.names[0]
   map_public_ip_on_launch = true
 
   tags = {
@@ -76,8 +79,23 @@ resource "aws_security_group" "poc_sg" {
   }
 }
 
+data "aws_ami" "ubuntu" {
+  most_recent = true
+  owners      = ["099720109477"]
+
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+
+  filter {
+    name   = "virtualization-type"
+    values = ["hvm"]
+  }
+}
+
 resource "aws_instance" "ubuntu_poc" {
-  ami                    = var.ubuntu_ami_id
+  ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type
   subnet_id              = aws_subnet.public.id
   key_name               = var.key_name

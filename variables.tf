@@ -4,12 +4,6 @@ variable "aws_region" {
   default     = "us-east-1"
 }
 
-variable "availability_zone" {
-  description = "Zone de disponibilité cible"
-  type        = string
-  default     = "us-east-1a"
-}
-
 variable "project_name" {
   description = "Préfixe de nommage des ressources de la Phase 1"
   type        = string
@@ -26,11 +20,6 @@ variable "public_subnet_cidr" {
   description = "Bloc CIDR du sous-réseau public"
   type        = string
   default     = "10.10.1.0/24"
-}
-
-variable "ubuntu_ami_id" {
-  description = "ID de l'AMI Ubuntu dans la région cible"
-  type        = string
 }
 
 variable "instance_type" {
